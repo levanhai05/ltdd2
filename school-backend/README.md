@@ -5,14 +5,14 @@ Backend REST API (Node.js + Express 5) cho **school-app**. Dữ liệu và đăn
 
 ```
 App Expo  ──(Bearer access_token)──▶  school-backend  ──(service_role)──▶  Supabase (DB + Auth)
-                                            ▲
-ESP32  ──────────(x-device-key)─────────────┘
+ESP32  ───────────────(MQTTS)──────▶  MQTT broker  ◀────(MQTTS)──────── school-backend
+ESP32  ──────────(x-device-key)─────────────▶ school-backend (legacy REST IoT)
 ```
 
 ## 1. Cài đặt
 
-1. Chạy trên Supabase SQL Editor theo thứ tự: `schema.sql` → `seed.sql` → **`sql/001_missing_tables.sql`**
-   (bổ sung `bus_rides`, `emergency_contacts`, `patrol_checkpoints`, cột `notices.audience/class_id`).
+1. Chạy trên Supabase SQL Editor theo thứ tự: `schema.sql` → `seed.sql` → `sql/001_missing_tables.sql` →
+   **`sql/002_iot_mqtt.sql`** (bổ sung các bảng lưu trạng thái cảm biến, RFID và ESP32).
 2. `cp .env.example .env` rồi điền `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
    (Supabase > Project Settings > API).
 3. `npm install` rồi `npm run dev` (cần Node 20+). Kiểm tra: `GET http://localhost:4000/health`.
@@ -45,6 +45,7 @@ ESP32  ──────────(x-device-key)─────────�
 | | `GET /guard/patrol/checkpoints`, `GET /guard/patrol/logs` (`?recent=true&limit=10` để xem các lượt gần nhất),  `POST /guard/patrol`, `GET /guard/emergency-contacts` | guard, admin |
 | Thiết bị | `GET /devices`, `PATCH /devices/:id`, `POST /devices/turn-off` | đọc: mọi vai trò; ghi: guard, admin |
 | IoT (ESP32) | `GET /iot/state`, `POST /iot/state` (header `x-device-key`) | thiết bị |
+| IoT (MQTT) | `GET /guard/iot`; bridge MQTT nhận cảm biến/RFID/trạng thái/cửa/khóa và gửi lệnh thiết bị | guard, admin |
 
 Lỗi trả về dạng `{ "error": "thông báo", "details": ... }` với mã HTTP tương ứng (400, 401, 403, 404, 409...).
 
@@ -97,5 +98,51 @@ và **Realtime** (tin nhắn, thiết bị).
 - Trigger `log_device_change` ghi nhật ký với `actor_id` rỗng khi thiết bị được đổi qua server (vì `auth.uid()` là null).
 - Thanh toán học phí hiện chỉ đánh dấu "đã đóng"; khi tích hợp cổng thanh toán nên xử lý bằng webhook của cổng.
 - Chưa có: push notification, upload file/ảnh, quên mật khẩu tự phục vụ (hiện admin cấp lại mật khẩu).
+- Lệnh thiết bị từ màn bảo vệ gửi qua MQTT khi cấu hình broker; nếu chưa cấu hình, app báo rõ là thao tác mới chỉ lưu trên cloud.
 - `PUT /teacher/classes/:classId/attendance`: không gửi `checkin_at` thì server ghi giờ hiện tại; gửi `checkin_at: null` thì không ghi giờ vào cổng (app dùng cách này để không ghi đè giờ quét cổng).
-- Chưa có test tự động. Code đã được kiểm tra cú pháp nhưng **chưa chạy thử với Supabase thật**.
+- Có kiểm thử đơn vị cho bộ giải mã MQTT (`npm test`); cần chạy migration và cấu hình broker/Supabase thật để kiểm tra tích hợp end-to-end.
+
+## 6. MQTT cho ESP32/Wokwi và triển khai backend cloud
+
+### Cấu hình broker
+
+Tạo tài khoản/broker MQTT có TLS (ví dụ HiveMQ Cloud), tạo thông tin đăng nhập riêng và giới hạn quyền theo prefix của thiết bị. Không dùng `broker.hivemq.com` hoặc broker công cộng cho nghiệp vụ cổng/RFID: topic công khai có thể bị người khác đọc hoặc giả mạo.
+
+Thêm các biến sau vào secret environment của backend (không commit vào `.env.example`, không đưa vào app Expo):
+
+```env
+MQTT_URL=mqtts://<cluster-cua-ban>:8883
+MQTT_USERNAME=<broker-username>
+MQTT_PASSWORD=<broker-password>
+MQTT_BASE_TOPIC=smartoffice/<project-id-rieng>
+```
+
+### Topic và payload ESP32
+
+Đặt cùng `MQTT_BASE_TOPIC` trong firmware:
+
+| Topic | Chiều | Payload |
+|---|---|---|
+| `<base>/cmd/<device-id>` | backend → ESP32 | `{"on":true}` |
+| `<base>/state/<device-id>` | ESP32 → backend | `{"on":true}` hoặc `{"is_on":false}` |
+| `<base>/sensors` | ESP32 → backend | `{"temperature":26.5,"humidity":61,"gas":120,"motion":false}` |
+| `<base>/rfid` | ESP32 → backend | `{"uid":"CARD-1","granted":true,"name":"Nhan vien"}` |
+| `<base>/status` | ESP32 → backend | `online` / `offline` hoặc `{"state":"online"}` |
+
+Theo mặc định, `device-id` là ID số trong bảng `devices`; dùng `MQTT_DEVICE_MAP` nếu ID firmware khác. Ví dụ với Wokwi hiện tại: `{"1":"d1","2":"d5"}`. ID không có trong map sẽ không được báo là đã gửi lệnh. Backend chỉ lưu trạng thái cảm biến được hỗ trợ, kết quả RFID (không trả UID thẻ về app), và trạng thái kết nối. App bảo vệ hiển thị dữ liệu mới nhất và tự làm mới mỗi 15 giây.
+
+Backend cần quyền subscribe vào `sensors`, `rfid`, `status`, `state/+` và publish vào `cmd/+` dưới prefix riêng. Firmware cần publish trạng thái LWT `offline` và trạng thái `online` sau khi kết nối. Backend chỉ giữ bản cảm biến/trạng thái mới nhất; lịch sử RFID được lưu riêng.
+
+### Đưa backend lên Render
+
+Đã thêm `render.yaml` ở thư mục gốc dự án. Kết nối repository trong Render và tạo Blueprint; nếu repository của bạn chứa thêm thư mục bọc bên ngoài, chọn đúng đường dẫn Blueprint `ltdd2-main/render.yaml`. Blueprint dùng Singapore, Node 24, health check `/health` và gói trả phí nhỏ nhất để tiến trình MQTT không bị sleep. Render sẽ yêu cầu nhập các biến `sync: false` trong dashboard:
+
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- `NODE_ENV=production`, `TRUST_PROXY=1`
+- `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `MQTT_BASE_TOPIC`
+- Có thể đặt `MQTT_DEVICE_MAP` để ánh xạ ID database sang ID firmware.
+- Render tự cấp `PORT`; có thể đặt `CORS_ORIGINS` nếu client web dùng API, mobile app không cần.
+
+Production sẽ từ chối khởi động nếu thiếu MQTT/TLS credentials. Sau khi Render deploy thành công, kiểm tra `https://<backend-host>/health`, đặt `EXPO_PUBLIC_API_URL=https://<backend-host>` trong `school-app/.env` và build/restart Expo app. Chạy SQL migration `002_iot_mqtt.sql` trên đúng Supabase project trước khi gọi `GET /api/guard/iot`.
+
+Workspace này chưa được nối Git remote/Render nên mình chưa thể tạo service hoặc kích hoạt chi phí. Sau khi đẩy mã lên repository, tạo Blueprint trong Render và nhập secrets trực tiếp tại đó; không gửi secret trong chat.

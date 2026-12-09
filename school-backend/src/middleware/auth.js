@@ -16,7 +16,21 @@ export async function authenticate(req, res, next) {
   if (hit && hit.exp > Date.now()) { req.user = hit.profile; return next(); }
 
   const { data, error } = await admin.auth.getUser(token);
-  if (error || !data?.user) throw new HttpError(401, 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn');
+
+  if (error) {
+    console.error('[AUTH JWT ERROR]', {
+      message: error.message,
+      status: error.status,
+      code: error.code,
+    });
+  }
+
+  if (error || !data?.user) {
+    throw new HttpError(
+      401,
+      'Phiên đăng nhập không hợp lệ hoặc đã hết hạn'
+    );
+  }
 
   const { data: profile } = await admin.from('profiles').select(PROFILE_COLS).eq('id', data.user.id).maybeSingle();
   if (!profile) throw new HttpError(403, 'Tài khoản chưa có hồ sơ');

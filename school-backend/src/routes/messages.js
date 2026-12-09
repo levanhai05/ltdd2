@@ -4,6 +4,7 @@ import { unwrap } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { parse, z, id, uuid } from '../lib/validate.js';
 import { getStudentOf, teacherScope } from '../lib/school.js';
+import { pushInBackground, clip } from '../lib/push.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 
 const r = Router();
@@ -82,6 +83,11 @@ r.post('/', async (req, res) => {
     .insert({ sender_id: req.user.id, receiver_id: b.receiver_id, body: b.body })
     .select('id, sender_id, receiver_id, body, created_at').single());
   res.status(201).json(row);
+  pushInBackground([b.receiver_id], {
+    title: req.user.full_name || 'Tin nhắn mới',
+    body: clip(b.body),
+    data: { type: 'message', sender_id: req.user.id, message_id: row.id },
+  });
 });
 
 export default r;

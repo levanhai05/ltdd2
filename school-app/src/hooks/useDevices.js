@@ -55,7 +55,13 @@ export function useDevices() {
     setAreas(list => list && list.map(a => (a.id === areaId ? { ...a, dev: { ...a.dev, [kind]: on } } : a)));
     try {
       if (!devId) throw new Error('Không tìm thấy thiết bị này.');
-      await api(`/devices/${devId}`, { method: 'PATCH', body: { is_on: on } });
+      const result = await api(`/devices/${devId}`, { method: 'PATCH', body: { is_on: on } });
+      if (result.mqtt_configured && !result.mqtt_sent) {
+        Alert.alert('Chưa gửi được lệnh', 'Backend chưa gửi lệnh MQTT tới ESP32.');
+        load();
+      } else if (!result.mqtt_configured) {
+        Alert.alert('MQTT chưa cấu hình', 'Trạng thái đã lưu trên cloud nhưng ESP32 chưa nhận lệnh.');
+      }
     } catch (e) {
       Alert.alert('Không điều khiển được', e.message);
       load();
@@ -66,7 +72,13 @@ export function useDevices() {
   const turnOffAll = useCallback(async kind => {
     setAreas(list => list && list.map(a => (kind in a.dev ? { ...a, dev: { ...a.dev, [kind]: false } } : a)));
     try {
-      await api('/devices/turn-off', { method: 'POST', body: { kind } });
+      const result = await api('/devices/turn-off', { method: 'POST', body: { kind } });
+      if (result.mqtt_configured && !result.mqtt_sent) {
+        Alert.alert('Chưa gửi được lệnh', 'Backend chưa gửi đủ lệnh MQTT tới ESP32.');
+        load();
+      } else if (!result.mqtt_configured) {
+        Alert.alert('MQTT chưa cấu hình', 'Trạng thái đã lưu trên cloud nhưng ESP32 chưa nhận lệnh.');
+      }
     } catch (e) {
       Alert.alert('Không tắt được', e.message);
       load();

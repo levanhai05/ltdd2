@@ -6,6 +6,7 @@ import teacher from './teacher.js';
 import guard from './guard.js';
 import notices from './notices.js';
 import messages from './messages.js';
+import push from './push.js';
 import { devices, iot } from './devices.js';
 
 const r = Router();
@@ -16,6 +17,7 @@ r.use('/teacher', teacher);
 r.use('/guard', guard);
 r.use('/notices', notices);
 r.use('/messages', messages);
+r.use('/push', push);
 r.use('/devices', devices);
 r.use('/iot', iot);
 export default r;

@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StatusBar } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { C } from './src/theme';
 import { s } from './src/styles';
 import { getTabs } from './src/navigation/roleTabs';
 import { supabase } from './src/lib/supabase';
+import { registerForPush, unregisterPush } from './src/lib/push';
 import { Login } from './src/screens/auth/Login';
 import { ForgotPassword } from './src/screens/auth/ForgotPassword';
 
@@ -14,7 +15,10 @@ export default function App() {
   const [tab, setTab] = useState(0);
   const [screen, setScreen] = useState('login');
   const [profile, setProfile] = useState(null);
-  const logout = async () => { await supabase.auth.signOut(); setProfile(null); setLogged(false); };
+  const logout = async () => { await unregisterPush(); await supabase.auth.signOut(); setProfile(null); setLogged(false); };
+
+  // Đăng ký nhận push mỗi khi đăng nhập thành công
+  useEffect(() => { if (logged) registerForPush(); }, [logged]);
 
   if (!logged && screen === 'forgot') return (<><StatusBar barStyle="dark-content" /><ForgotPassword onBack={() => setScreen('login')} /></>);
   if (!logged) return (<><StatusBar barStyle="light-content" /><Login onLogin={(r, p) => { setRole(r); setProfile(p); setTab(0); setLogged(true); }} onForgot={() => setScreen('forgot')} /></>);

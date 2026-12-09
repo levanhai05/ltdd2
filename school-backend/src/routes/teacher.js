@@ -6,6 +6,7 @@ import { HttpError } from '../lib/errors.js';
 import { parse, z, id, ymd, hhmm, idParam } from '../lib/validate.js';
 import { teacherScope, assertTeacherOfClass } from '../lib/school.js';
 import { todayYMD, nowHM } from '../lib/dates.js';
+import { pushInBackground } from '../lib/push.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 
 const r = Router();
@@ -74,7 +75,7 @@ r.get('/classes/:classId/grades', async (req, res) => {
   const students = unwrap(await admin.from('students').select('id, code, full_name').eq('class_id', classId).order('code'));
   const grades = students.length
     ? unwrap(await admin.from('grades').select('id, student_id, kind, score, created_at')
-        .eq('subject_id', q.subject_id).eq('semester', q.semester).in('student_id', students.map(s => s.id)).order('created_at'))
+      .eq('subject_id', q.subject_id).eq('semester', q.semester).in('student_id', students.map(s => s.id)).order('created_at'))
     : [];
   res.json({
     subject_id: q.subject_id, semester: q.semester,
@@ -190,11 +191,19 @@ r.patch('/leaves/:id', async (req, res) => {
   const lid = idParam(req);
   const { status } = parse(z.object({ status: z.enum(['approved', 'rejected']) }), req.body);
   const { homeroom } = await teacherScope(req.user.id);
-  const lv = unwrap(await admin.from('leave_requests').select('id, status, students!inner(class_id)').eq('id', lid).maybeSingle());
+  const lv = unwrap(await admin.from('leave_requests').select('id, status, from_date, students!inner(class_id, account_id, full_name)').eq('id', lid).maybeSingle());
   if (!lv) throw new HttpError(404, 'Không tìm thấy đơn xin nghỉ');
   if (!homeroom || lv.students.class_id !== homeroom.id) throw new HttpError(403, 'Chỉ giáo viên chủ nhiệm được duyệt đơn');
   if (lv.status !== 'pending') throw new HttpError(409, 'Đơn này đã được xử lý');
-  res.json(unwrap(await admin.from('leave_requests').update({ status }).eq('id', lid).select().single()));
+  const saved = unwrap(await admin.from('leave_requests').update({ status }).eq('id', lid).select().single());
+  res.json(saved);
+  if (lv.students.account_id) {
+    pushInBackground([lv.students.account_id], {
+      title: status === 'approved' ? 'Đơn xin nghỉ đã được duyệt' : 'Đơn xin nghỉ bị từ chối',
+      body: `Đơn xin nghỉ của ${lv.students.full_name} (từ ${lv.from_date}) đã được giáo viên chủ nhiệm ${status === 'approved' ? 'duyệt' : 'từ chối'}.`,
+      data: { type: 'leave', leave_id: lid, status },
+    });
+  }
 });
 
 export default r;

@@ -5,6 +5,7 @@ import { unwrap } from '../lib/db.js';
 import { HttpError } from '../lib/errors.js';
 import { parse, z, idParam } from '../lib/validate.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { isMqttConfigured, publishDeviceCommand } from '../lib/mqtt.js';
 
 // ===== Thiết bị cho app (bảo vệ / admin điều khiển) =====
 export const devices = Router();
@@ -25,7 +26,8 @@ devices.patch('/:id', requireRole('guard', 'admin'), async (req, res) => {
   const { is_on } = parse(z.object({ is_on: z.boolean() }), req.body);
   const rows = unwrap(await admin.from('devices').update({ is_on }).eq('id', idParam(req)).select('id, area_id, kind, is_on, updated_at'));
   if (!rows.length) throw new HttpError(404, 'Không tìm thấy thiết bị');
-  res.json(rows[0]);
+  const mqttSent = await publishDeviceCommand(rows[0].id, is_on);
+  res.json({ ...rows[0], mqtt_configured: isMqttConfigured(), mqtt_sent: mqttSent });
 });
 
 // POST /api/devices/turn-off  { kind?: light|fan|ac, area_id? }  -> tắt hàng loạt
@@ -35,7 +37,12 @@ devices.post('/turn-off', requireRole('guard', 'admin'), async (req, res) => {
   if (b.kind) q = q.eq('kind', b.kind);
   if (b.area_id) q = q.eq('area_id', b.area_id);
   const rows = unwrap(await q.select('id'));
-  res.json({ turned_off: rows.length });
+  const mqttSent = await Promise.all(rows.map(row => publishDeviceCommand(row.id, false)));
+  res.json({
+    turned_off: rows.length,
+    mqtt_configured: isMqttConfigured(),
+    mqtt_sent: mqttSent.length === rows.length && mqttSent.every(Boolean),
+  });
 });
 
 // ===== Giao tiếp với ESP32 (xác thực bằng device_key, không dùng JWT) =====

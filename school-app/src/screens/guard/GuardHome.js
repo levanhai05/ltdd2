@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, TouchableOpacity, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Hero } from '../../components/Hero';
@@ -15,10 +15,12 @@ import { GuardIncident } from './GuardIncident';
 import { GuardEmergency } from './GuardEmergency';
 import { s } from '../../styles';
 import { C } from '../../theme';
+import { fmtWhen } from '../../lib/db';
 
 export function GuardHome({ onLogout, go, profile }) {
   const [view, setView] = useState('home');
   const { areas, loading: devLoading, error: devError, reload: devReload, turnOffAll } = useDevices();
+  const iot = useAsync(() => api('/guard/iot'));
   const { data, loading, error, reload } = useAsync(async () => {
     const [inside, open] = await Promise.all([
       api('/guard/visitors', { query: { filter: 'in', limit: 200 } }),
@@ -28,6 +30,11 @@ export function GuardHome({ onLogout, go, profile }) {
   });
   const back = useCallback(() => { setView('home'); reload(); }, [reload]);
   useHardwareBack(view !== 'home', back);
+  useEffect(() => {
+    if (view !== 'home') return undefined;
+    const timer = setInterval(iot.reload, 15000);
+    return () => clearInterval(timer);
+  }, [view, iot.reload]);
 
   const count = k => (areas || []).filter(a => a.dev[k]).length;
   const allOff = (k, label) =>
@@ -42,7 +49,11 @@ export function GuardHome({ onLogout, go, profile }) {
 
   const inside = data?.inside ?? 0;
   const open = data?.open ?? 0;
-
+  const iotState = iot.data?.status?.payload?.state;
+  const iotStatus = !iot.data?.mqtt_configured
+    ? 'Chưa cấu hình MQTT'
+    : iotState === 'online' ? 'ESP32 đang kết nối' : iotState === 'offline' ? 'ESP32 ngoại tuyến' : 'Chưa nhận trạng thái';
+  const sensorLabels = { temperature: 'Nhiệt độ', humidity: 'Độ ẩm', gas: 'Gas', light: 'Ánh sáng', co2: 'CO₂', motion: 'Chuyển động', motion201: 'Có người P.201', motion202: 'Có người P.202', motionLab: 'Có người P.Tin học', fridgeOpen: 'Cửa tủ' };
   return (
     <Body>
       <Hero name={profile.full_name} sub="Bảo vệ" onLogout={onLogout} />
@@ -50,6 +61,35 @@ export function GuardHome({ onLogout, go, profile }) {
         {((loading && !data) || (devLoading && !areas)) && <Loading />}
         {error && <ErrorBox message={error} onRetry={reload} />}
         {devError && <ErrorBox message={devError} onRetry={devReload} />}
+        {iot.error && <ErrorBox message={iot.error} onRetry={iot.reload} />}
+        <View style={[s.card, { gap: 8 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={s.h2}>ESP32 / Wokwi</Text>
+            <Text style={{ color: iotState === 'online' ? '#157347' : C.muted, fontWeight: '700', fontSize: 12 }}>{iotStatus}</Text>
+          </View>
+          {iot.data?.sensors && (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {Object.entries(iot.data.sensors).map(([key, value]) => (
+                <Text key={key} style={[s.mut, { backgroundColor: C.soft, paddingHorizontal: 9, paddingVertical: 6, borderRadius: 12 }]}>
+                  {sensorLabels[key] || key}: {typeof value === 'boolean' ? (value ? 'Có' : 'Không') : value}
+                  {key === 'temperature' ? '°C' : key === 'humidity' ? '%' : key === 'co2' ? ' ppm' : ''}
+                </Text>
+              ))}
+            </View>
+          )}
+          {iot.data?.sensors_at && <Text style={s.mut}>Cảm biến cập nhật {fmtWhen(iot.data.sensors_at)}</Text>}
+          {iot.data?.door && <Text style={s.mut}>Cửa tủ: {iot.data.door.open ? 'Đang mở' : 'Đang đóng'}</Text>}
+          {iot.data?.lock && <Text style={s.mut}>Cửa chính: {iot.data.lock.locked ? 'Đã khóa' : 'Đang mở khóa'}</Text>}
+          {iot.data?.access?.slice(0, 2).map((event, index) => (
+            <Text key={`${event.created_at}-${index}`} style={s.mut}>
+              {event.granted ? 'Thẻ được cho phép' : 'Thẻ bị từ chối'}
+              {event.name ? ` · ${event.name}` : ''} · {fmtWhen(event.created_at)}
+            </Text>
+          ))}
+          {!iot.data?.sensors && !iot.data?.door && !iot.data?.lock && !iot.data?.access?.length && iot.data?.mqtt_configured && (
+            <Text style={s.mut}>Đang chờ dữ liệu cảm biến hoặc sự kiện quét thẻ.</Text>
+          )}
+        </View>
         <View style={{ flexDirection: 'row', gap: 12 }}>
           {Object.entries(DEV).map(([k, [label]]) => (
             <View key={k} style={[s.card, { flex: 1 }]}>

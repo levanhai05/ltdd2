@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: school-backend
+    runtime: node
+    rootDir: school-backend
+    region: singapore
+    plan: 0.5c-512mb
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SCHOOL_TZ
+        value: Asia/Ho_Chi_Minh
+      - key: EMAIL_DOMAIN
+        value: school.local
+      - key: CURRENT_SEMESTER
+        value: "1"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: MQTT_URL
+        sync: false
+      - key: MQTT_USERNAME
+        sync: false
+      - key: MQTT_PASSWORD
+        sync: false
+      - key: MQTT_BASE_TOPIC
+        sync: false
+      - key: MQTT_DEVICE_MAP
+        sync: false

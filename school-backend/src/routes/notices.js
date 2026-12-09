@@ -5,6 +5,7 @@ import { HttpError } from '../lib/errors.js';
 import { parse, z, id } from '../lib/validate.js';
 import { getStudentOf, assertTeacherOfClass } from '../lib/school.js';
 import { logActivity } from '../lib/activity.js';
+import { pushInBackground, clip } from '../lib/push.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 
 const r = Router();
@@ -13,6 +14,23 @@ r.use(authenticate);
 // Mỗi vai trò nhìn thấy những đối tượng nào
 const AUDIENCE = { parent: ['all', 'hs', 'ph'], teacher: ['all', 'gv'], guard: ['all', 'bv'] };
 const COLS = 'id, tag, title, body, audience, class_id, created_at, author:profiles!author_id(full_name), classes(name)';
+
+// Vai trò nhận thông báo theo đối tượng
+const ROLES_OF = { all: ['parent', 'teacher', 'guard'], hs: ['parent'], ph: ['parent'], gv: ['teacher'], bv: ['guard'] };
+
+// Danh sách tài khoản (đang hoạt động) sẽ nhận thông báo vừa tạo
+async function recipientsOf(row, authorId) {
+  let ids;
+  if (row.class_id) {
+    const sts = unwrap(await admin.from('students').select('account_id')
+      .eq('class_id', row.class_id).not('account_id', 'is', null));
+    ids = sts.map(s => s.account_id);
+  } else {
+    ids = unwrap(await admin.from('profiles').select('id').eq('active', true)
+      .in('role', ROLES_OF[row.audience] || ROLES_OF.all)).map(p => p.id);
+  }
+  return ids.filter(i => i !== authorId);
+}
 
 // GET /api/notices  -> thông báo dành cho tôi + trạng thái đã đọc
 r.get('/', async (req, res) => {
@@ -58,6 +76,15 @@ r.post('/', requireRole('admin', 'teacher'), async (req, res) => {
   const saved = unwrap(await admin.from('notices').insert({ ...row, author_id: req.user.id }).select(COLS).single());
   await logActivity('system', `Gửi thông báo "${row.title}" (${row.audience}${row.class_id ? `, lớp ${row.class_id}` : ''})`, req.user.id);
   res.status(201).json(saved);
+
+  // Đẩy FCM sau khi đã trả lời, lỗi push không ảnh hưởng việc gửi thông báo
+  recipientsOf(row, req.user.id)
+    .then(ids => pushInBackground(ids, {
+      title: row.tag === 'urgent' ? `[KHẨN] ${row.title}` : row.title,
+      body: clip(row.body),
+      data: { type: 'notice', notice_id: saved.id },
+    }))
+    .catch(e => console.error('[push notice]', e.message));
 });
 
 // POST /api/notices/read  { ids: [..] }

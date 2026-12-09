@@ -6,9 +6,66 @@ import { parse, z, idParam } from '../lib/validate.js';
 import { logActivity } from '../lib/activity.js';
 import { todayYMD } from '../lib/dates.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { isMqttConfigured } from '../lib/mqtt.js';
 
 const r = Router();
 r.use(authenticate, requireRole('guard', 'admin'));
+
+// ---------- Trạng thái IoT cho màn hình bảo vệ ----------
+r.get('/iot', async (req, res) => {
+  let queries;
+  try {
+    queries = await Promise.all([
+      admin.from('iot_latest')
+        .select('kind, payload, updated_at')
+        .eq('kind', 'status')
+        .limit(1),
+      admin.from('iot_latest')
+        .select('kind, payload, updated_at')
+        .in('kind', ['sensor', 'door', 'lock']),
+      admin.from('iot_events')
+        .select('payload, created_at')
+        .eq('kind', 'rfid')
+        .order('created_at', { ascending: false })
+        .limit(5),
+    ]);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 500
+      && /iot_(latest|events)|schema cache/i.test(error.message)) {
+      throw new HttpError(503, 'Chưa cài bảng dữ liệu IoT. Hãy chạy school-backend/sql/002_iot_mqtt.sql trong Supabase SQL Editor.');
+    }
+    throw error;
+  }
+
+  for (const result of queries) {
+    if (result.error && /iot_(latest|events)|schema cache/i.test(result.error.message)) {
+      throw new HttpError(503, 'Chưa cài bảng dữ liệu IoT. Hãy chạy school-backend/sql/002_iot_mqtt.sql trong Supabase SQL Editor.');
+    }
+  }
+  const [statuses, latestStates, accessEvents] = queries;
+  const status = unwrap(statuses)[0] || null;
+  const latest = unwrap(latestStates);
+  const sensor = latest.find(event => event.kind === 'sensor') || null;
+  const door = latest.find(event => event.kind === 'door') || null;
+  const lock = latest.find(event => event.kind === 'lock') || null;
+  const access = unwrap(accessEvents).map(event => ({
+    granted: event.payload.granted,
+    name: event.payload.name || null,
+    created_at: event.created_at,
+  }));
+
+  res.json({
+    mqtt_configured: isMqttConfigured(),
+    status,
+    sensors: sensor?.payload || null,
+    sensors_at: sensor?.updated_at || null,
+    door: door?.payload || null,
+    door_at: door?.updated_at || null,
+    lock: lock?.payload || null,
+    lock_at: lock?.updated_at || null,
+    access,
+  });
+});
 
 // ---------- Khách ra vào ----------
 // GET /api/guard/visitors?filter=in|out|all&limit=

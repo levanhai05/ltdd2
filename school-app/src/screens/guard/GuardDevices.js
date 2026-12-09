@@ -1,15 +1,23 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, ScrollView, Switch, RefreshControl } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Header } from '../../components/Header';
 import { Loading, ErrorBox } from '../../components/AsyncStates';
+import { AcSetpointPanel } from '../../components/AcSetpointPanel';
 import { DEV } from '../../data/mock';
 import { useDevices } from '../../hooks/useDevices';
+import { useAsync } from '../../hooks/useAsync';
+import { api } from '../../lib/api';
 import { s } from '../../styles';
 import { C } from '../../theme';
 
 export function GuardDevices() {
   const { areas, loading, error, reload, setDevice } = useDevices();
+  const iot = useAsync(() => api('/guard/iot'));
+  useEffect(() => {
+    const timer = setInterval(iot.reload, 5000);
+    return () => clearInterval(timer);
+  }, [iot.reload]);
   return (
     <View style={{ flex: 1 }}>
       <Header title="Thiết bị" sub="Đèn, quạt, điều hòa theo khu vực" />
@@ -39,6 +47,14 @@ export function GuardDevices() {
             </View>
           );
         })}
+
+        <Text style={[s.h2, { marginTop: 8 }]}>Nhiệt độ điều hòa tự động</Text>
+        <AcSetpointPanel
+          areas={areas}
+          temp={iot.data?.sensors?.temperature}
+          motions={{ r201: iot.data?.sensors?.motion201, r202: iot.data?.sensors?.motion202, lab: iot.data?.sensors?.motionLab }}
+          online={iot.data?.status?.payload?.state === 'online'}
+        />
       </ScrollView>
     </View>
   );
