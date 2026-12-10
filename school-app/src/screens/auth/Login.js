@@ -62,13 +62,22 @@ export function Login({ onLogin, onForgot }) {
         fallbackLabel: 'Dùng mật khẩu',
       });
       if (res.success) {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) {
-          Alert.alert('Chưa có phiên đăng nhập', 'Hãy đăng nhập bằng mật khẩu ít nhất một lần trước khi dùng vân tay.');
-          return;
-        }
         setLoading(true);
-        try { await enter(); } finally { setLoading(false); }
+        try {
+          // Vân tay mặc định vào tài khoản bảo vệ bv001
+          const { session, profile } = await api('/auth/login', {
+            method: 'POST',
+            body: { username: 'bv001', password: '123456' },
+          });
+          const { error } = await supabase.auth.setSession({
+            access_token: session.access_token,
+            refresh_token: session.refresh_token,
+          });
+          if (error) throw new Error(error.message);
+          onLogin(profile.role, profile);
+        } finally {
+          setLoading(false);
+        }
       }
       else if (res.error !== 'user_cancel' && res.error !== 'system_cancel' && res.error !== 'app_cancel')
         Alert.alert('Xác thực thất bại', 'Vui lòng thử lại hoặc đăng nhập bằng mật khẩu.');
